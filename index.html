@@ -96,7 +96,14 @@ h2{font-size:17px;margin:16px 0 8px}
       <button class="tb" id="clear">ล้างห้อง</button>
       <button class="tb" id="copy">คัดลอกรายการเฟอร์นิเจอร์</button>
     </div>
-    <p class="hint" id="msg">การจัดห้องจะถูกจำไว้ในเบราว์เซอร์นี้</p>
+    <h2>บันทึกออกมา</h2>
+    <div class="foot" style="margin:0">
+      <button class="tb" id="sv-plan">รูปแปลน 2D (PNG)</button>
+      <button class="tb" id="sv-3d">รูปมุม 3D (PNG)</button>
+      <button class="tb" id="sv-json">ไฟล์ห้อง (.json)</button>
+      <label class="tb" style="display:inline-flex;align-items:center;cursor:pointer">เปิดไฟล์ห้อง<input type="file" id="ld-json" accept=".json,application/json" hidden></label>
+    </div>
+    <p class="hint" id="msg">การจัดห้องถูกจำไว้ในเบราว์เซอร์นี้อัตโนมัติ บันทึกไฟล์ห้องเก็บไว้ได้ เพื่อเปิดต่อบนเครื่องอื่นหรือกันข้อมูลหาย</p>
   </div>
 </div>
 
@@ -329,19 +336,51 @@ function swatches(id,list,key){const box=document.getElementById(id);
 const dW=swatches('walls',WALLS,'wall'), dF=swatches('floors',FLOORS,'floor');
 function setRoom(k){rt=k;sel=null;document.getElementById('rt-d').setAttribute('aria-pressed',k==='d');document.getElementById('rt-s').setAttribute('aria-pressed',k==='s');update()}
 document.getElementById('rt-d').onclick=()=>setRoom('d');document.getElementById('rt-s').onclick=()=>setRoom('s');
-document.getElementById('clear').onclick=()=>{st().items=[];sel=null;update();msg('ล้างห้องแล้ว เพิ่มเฟอร์นิเจอร์จากรายการด้านล่าง')};
+let clrT=0;document.getElementById('clear').onclick=e=>{const b=e.currentTarget;if(Date.now()-clrT>4000){clrT=Date.now();b.textContent='แตะอีกครั้งเพื่อยืนยันล้างห้อง';setTimeout(()=>{b.textContent='ล้างห้อง'},4000);return}
+ clrT=0;b.textContent='ล้างห้อง';st().items=[];sel=null;update();msg('ล้างห้องแล้ว')};
 document.getElementById('copy').onclick=async()=>{
  const counts={};for(const i of st().items)counts[LIB[i.t].n]=(counts[LIB[i.t].n]||0)+1;
  const txt=`${R().name} ${R().W}×${R().D} ม.\n`+Object.entries(counts).map(([n,c])=>`- ${n} × ${c}`).join('\n')+`\nสีผนัง: ${(WALLS.find(w=>w[0]===st().wall)||['','-'])[1]} · พื้น: ${(FLOORS.find(w=>w[0]===st().floor)||['','-'])[1]}`;
  try{await navigator.clipboard.writeText(txt);msg('คัดลอกรายการแล้ว')}catch(e){msg(txt.replace(/\n/g,' · '))}};
 function msg(t){document.getElementById('msg').textContent=t}
+// ---------- save out ----------
+let DL=null;try{if(window.claude&&claude.use)claude.use('downloads').then(d=>{DL=d}).catch(()=>{})}catch(e){}
+const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())};
+async function saveFile(name,blob){
+ if(DL){try{await DL.save({filename:name,data:blob});msg('บันทึก '+name+' แล้ว');return}catch(e){if(e&&e.code==='declined'){msg('ยกเลิกการบันทึก');return}if(e&&e.code==='rate_limited'){msg('รอสักครู่แล้วลองใหม่');return}}}
+ const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);msg('บันทึก '+name+' แล้ว')}
+const roomTag=()=>rt==='d'?'double':'single';
+document.getElementById('sv-json').onclick=()=>{
+ const data={app:'aihs-room',v:2,saved:new Date().toISOString(),room:rt,rooms:S};
+ saveFile('AIHS-Room-'+stamp()+'.json',new Blob([JSON.stringify(data,null,1)],{type:'application/json'}))};
+document.getElementById('ld-json').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{const d=JSON.parse(await f.text());const R2=d.rooms||d;if(!R2.d||!R2.s||!Array.isArray(R2.d.items))throw 0;
+  const backup=JSON.stringify(S);try{localStorage.setItem('aihs-room-v2-backup',backup)}catch(_){}
+  for(const k of 'ds'){const f0=fresh(k),r=R2[k];S[k]={...f0,...r,items:(r.items||[]).filter(i=>LIB[i.t])}}
+  uid=1;for(const k of 'ds')for(const it of S[k].items)uid=Math.max(uid,(it.id||0)+1);
+  if(d.room==='d'||d.room==='s')rt=d.room;sel=null;setRoom(rt);msg('เปิดไฟล์ห้องแล้ว (การจัดก่อนหน้าสำรองไว้ในเบราว์เซอร์)')}
+ catch(err){msg('เปิดไฟล์นี้ไม่ได้ ต้องเป็นไฟล์ห้องที่บันทึกจากหน้านี้')}};
+function planPNG(){return new Promise((res,rej)=>{
+ const svg=plan.cloneNode(true),vb=plan.viewBox.baseVal,SCL=2.4,W=Math.round(vb.width*SCL),H=Math.round(vb.height*SCL),TOP=150,BOT=60;
+ svg.setAttribute('xmlns','http://www.w3.org/2000/svg');svg.setAttribute('width',W);svg.setAttribute('height',H);
+ svg.querySelectorAll('text').forEach(t=>t.setAttribute('font-family','IBM Plex Sans Thai, Noto Sans Thai, sans-serif'));
+ const img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=W+120;c.height=H+TOP+BOT;const x=c.getContext('2d');
+  x.fillStyle='#fffdf8';x.fillRect(0,0,c.width,c.height);x.fillStyle='#1c2a4a';x.font='700 44px "IBM Plex Sans Thai",sans-serif';
+  x.fillText('AIHS · '+R().name+' '+R().W+' × '+R().D+' ม.',60,78);x.font='26px "IBM Plex Sans Thai",sans-serif';x.fillStyle='#62708c';
+  x.fillText('Borealis / Australis House · ด้านบน = หน้าต่าง · ด้านล่าง = ทางเดิน · ตารางละ 50 ซม.',60,120);
+  x.drawImage(img,60,TOP,W,H);c.toBlob(b=>b?res(b):rej(),'image/png')};
+ img.onerror=rej;img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg))})}
+document.getElementById('sv-plan').onclick=async()=>{const sv=sel;sel=null;drawPlan();try{const b=await planPNG();await saveFile('AIHS-Room-'+roomTag()+'-plan-'+stamp()+'.png',b)}catch(e){msg('สร้างรูปแปลนไม่ได้')}sel=sv;drawPlan()};
+document.getElementById('sv-3d').onclick=()=>{if(!three){msg('มุมมอง 3D ยังไม่พร้อม');return}
+ const {ren,sc,cam,cv}=three,bg=sc.background;sc.background=new THREE.Color('#eef1f4');ren.render(sc,cam);
+ cv.toBlob(b=>{sc.background=bg;if(!b){msg('สร้างรูป 3D ไม่ได้');return}saveFile('AIHS-Room-'+roomTag()+'-3d-'+stamp()+'.png',b)},'image/png')};
 
 // ---------- 3D ----------
 let three=null, see=false;
 document.getElementById('see').onclick=e=>{see=!see;e.target.textContent=see?'แสดงผนังห้องน้ำ':'มองทะลุผนังห้องน้ำ';build3d()};
 function init3d(){
  if(!window.THREE){document.getElementById('l3').textContent='โหลดมุมมอง 3D ไม่ได้ แปลน 2D ยังใช้งานได้ตามปกติ';return}
- const cv=document.getElementById('c3'),ren=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});ren.setPixelRatio(Math.min(2,devicePixelRatio));ren.shadowMap.enabled=true;
+ const cv=document.getElementById('c3'),ren=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true,preserveDrawingBuffer:true});ren.setPixelRatio(Math.min(2,devicePixelRatio));ren.shadowMap.enabled=true;
  const sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(42,1,.05,100);
  sc.add(new THREE.HemisphereLight(0xffffff,0xb8a890,.75));const sun=new THREE.DirectionalLight(0xfff3e0,.75);sun.position.set(2,6,-4);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sc.add(sun);
  const ctl=THREE.OrbitControls?new THREE.OrbitControls(cam,cv):null;if(ctl){ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*.48;ctl.minDistance=3;ctl.maxDistance=16}
